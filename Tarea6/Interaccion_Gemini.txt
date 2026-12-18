@@ -1,0 +1,340 @@
+Alternativas para QTREE HLD
+
+User prompt: Considera este problema de QTREE: QTREE - Query on a tree #tree You are given a tree (an acyclic undirected connected graph) with N nodes, and edges numbered 1, 2, 3...N-1. We will ask you to perform some instructions of the following form: - CHANGE i ti : change the cost of the i-th edge to ti - - or - QUERY a b : ask for the maximum edge cost on the path from node a to node b Input The first line of input contains an integer t, the number of test cases (t ≤ 20). t test cases follow. For each test case: - In the first line there is an integer N (N ≤ 10000), - In the next N-1 lines, the i-th line describes the i-th edge: a line with three integers a b c denotes an edge between a, b of cost c (c ≤ 1000000), - The next lines contain instructions "CHANGE i ti" or "QUERY a b", - The end of each test case is signified by the string "DONE". There is one blank line between successive tests. Output For each "QUERY" operation, write one integer representing its result. Example Input: 1 3 1 2 1 2 3 2 QUERY 1 2 CHANGE 1 3 QUERY 1 2 DONEOutput: 1 3 Y considera esta solución: #include <iostream> #include <vector> #include <algorithm> #include <string> using namespace std; typedef pair<int, int> edge; int n; vector<edge> v; vector<vector<edge>> g; vector<int> heavy, sub, chain, pa, head, cost, dep, pos; vector<int> t; // La idea de este algoritmo es responder consultas dinámicas sobre caminos de un árbol, // actualizar el peso de una arista (CHANGE) y encontrar la arista más pesada entre dos nodos (QUERY). // Hacer un recorrido DFS por cada consulta tomaría O(N) y daría TLE, así que necesitamos // responder ambas operaciones en O(log^2 N) usando un Segment Tree. // El problema es que un Segment Tree trabaja sobre arreglos lineales y guarda valores en posiciones, // no en aristas de un árbol. Para resolver esto usamos lo siguiente: // Primero, bajar el peso de cada arista al nodo hijo (el más profundo de sus dos extremos), ya que // en un árbol enraizado cada nodo (menos la raíz) tiene exactamente un padre. // Segundo, Heavy-Light Decomposition (HLD): dividimos las aristas del árbol en "pesadas" (la que va hacia // el hijo con el subárbol más grande) y "ligeras" (el resto). Al encadenar aristas pesadas // consecutivas, cada cadena queda contigua en el arreglo base del Segment Tree (pos[k]), // y cualquier camino entre dos nodos u y v atraviesa como máximo O(log N) cadenas distintas, // porque cada vez que subimos por una arista ligera el tamaño del subárbol al menos se duplica. // Implementación clásica de actualización puntual de Segment Tree: // modifica el peso en la posición lineal 'x' y recalcula los máximos hacia la raíz en O(log N) void update(int x, int val, int c = 1, int b = 1, int e = n) { if (b == e) { t[c] = val; return; } int m = (b + e) >> 1; int l = c << 1; int r = l + 1; if (x <= m) update(x, val, l, b, m); else update(x, val, r, m + 1, e); t[c] = max(t[l], t[r]); } // Consulta de máximo en rango [x, y] sobre el Segment Tree en O(log N) int query(int x, int y, int c = 1, int b = 1, int e = n) { if (x <= b && e <= y) { return t[c]; } if (y < b || e < x) return 0; int m = (b + e) >> 1; int l = c << 1; int r = l + 1; return max(query(x, y, l, b, m), query(x, y, r, m + 1, e)); } // Primer recorrido en profundidad para enraizar el árbol, calcular tamaños de subárboles // y decidir cuál es el hijo pesado (heavy[x]) de cada nodo void dfs(int x, int par) { pa[x] = par; heavy[x] = -1; sub[x] = 1; for (const edge& k : g[x]) { int i = k.first; if (i == par) continue; // Bajamos el peso de la arista (x, i) al nodo hijo 'i' cost[i] = k.second; dep[i] = 1 + dep[x]; dfs(i, x); sub[x] += sub[i]; // Nos quedamos con el hijo que tenga el subárbol más grande como arista pesada if (heavy[x] == -1 || sub[heavy[x]] < sub[i]) { heavy[x] = i; } } } // Construye las cadenas pesadas y aplana el árbol asignando posiciones contiguas (pos[k]) // para poder consultarlo con el Segment Tree void init() { dfs(1, 1); int num = 0; int position = 1; for (int i = 1; i <= n; i++) { // Si 'i' no es el hijo pesado de su padre (es la raíz o viene de una arista ligera), // entonces 'i' es la cabeza (inicio) de una nueva cadena pesada if (pa[i] == -1 || heavy[pa[i]] != i) { ++num; // Bajamos por toda la cadena pesada asignando posiciones consecutivas en el Segment Tree for (int k = i; k != -1; k = heavy[k]) { pos[k] = position++; update(pos[k], cost[k]); chain[k] = num; head[k] = i; } } } } // Responde el máximo en el camino entre 'u' y 'v_node' subiendo cadena por cadena // hacia su Ancestro Común Más Bajo (LCA) en O(log^2 N) int answer(int u, int v_node) { int ans = 0; // Mientras estén en cadenas distintas, hacemos subir al nodo cuya cabeza esté más profunda // para no pasarnos del LCA while (chain[u] != chain[v_node]) { if (dep[head[u]] > dep[head[v_node]]) swap(u, v_node); // Consultamos todo el tramo contiguo desde la cabeza de la cadena hasta v_node // (esto incluye la arista ligera que conecta head[v_node] con su padre, guardada en head[v_node]) ans = max(ans, query(pos[head[v_node]], pos[v_node])); // Saltamos por la arista ligera hacia la siguiente cadena superior v_node = pa[head[v_node]]; } // Cuando ambos nodos ya están en la misma cadena, el menos profundo ('u') es el LCA if (dep[u] > dep[v_node]) swap(u, v_node); // pos[u] guarda el peso de la arista que conecta a 'u' con su padre (fuera del camino), // así que debemos consultar desde el siguiente nodo de la cadena (heavy[u]) hasta v_node. // Validamos heavy[u] != -1 para evitar acceder a dep[-1] si u == v_node y es una hoja. if (heavy[u] != -1 && dep[heavy[u]] <= dep[v_node]) { ans = max(ans, query(pos[heavy[u]], pos[v_node])); } return ans; } int main() { int test; if (cin >> test) { while (test--) { cin >> n; // v guardará los extremos de las aristas en el orden de entrada (indexado desde 1) v.assign(1, edge(-1, -1)); v.reserve(n); g.assign(n + 1, vector<edge>()); // Reiniciamos dinámicamente todas las estructuras de HLD y el Segment Tree para este caso heavy.assign(n + 1, -1); sub.assign(n + 1, 0); chain.assign(n + 1, 0); pa.assign(n + 1, -1); head.assign(n + 1, 0); cost.assign(n + 1, 0); dep.assign(n + 1, 0); pos.assign(n + 1, 0); t.assign(4 * n + 1, 0); // Leemos las n - 1 aristas y armamos la lista de adyacencia del árbol for (int i = 1; i < n; i++) { int p, q, r; cin >> p >> q >> r; g[p].push_back(edge(q, r)); g[q].push_back(edge(p, r)); v.push_back(edge(p, q)); } // Ejecutamos el DFS y construimos las cadenas de HLD + Segment Tree init(); // Orientamos cada arista guardada en 'v' para que v[i].second sea siempre el nodo hijo // (donde realmente almacenamos el peso de esa arista) for (int i = 1; i < n; i++) { if (pa[v[i].first] == v[i].second) { swap(v[i].first, v[i].second); } } // Procesamos las instrucciones hasta encontrar "DONE" string s; while (cin >> s && s[0] != 'D') { int x, y; cin >> x >> y; if (s[0] == 'Q') { // QUERY x y: máximo peso en el camino entre x e y cout << answer(x, y) << '\n'; } else { // CHANGE x y: actualizamos el peso de la x-ésima arista en la posición de su nodo hijo update(pos[v[x].second], y); } } } } return 0; } ¿Qué otra solución ves que se podría utilizar para resolver este problema?
+Response: Tu solución actual con Heavy-Light Decomposition (HLD) + Segment Tree ya es la técnica estándar más práctica para QTREE. Sin embargo, dependiendo de si buscas mejor complejidad asintótica, evitar el Segment Tree o explorar otros enfoques clásicos, existen cuatro alternativas viables:
+
+Enfoque
+Modo
+CHANGE
+QUERY
+Memoria
+Balance práctico frente a HLD
+HLD + Segment Tree (tu código)
+Online
+O(logN)
+O(log2N)
+O(N)
+Referencia base; rápida y limpia
+Link-Cut Tree (LCT)
+Online
+O(logN) amort.
+O(logN) amort.
+O(N)
+Mejor cota asintótica, pero mayor constante y más delicada
+Sqrt Decomposition sobre el árbol
+Online
+O(N​)
+O(N​)
+O(N) (o O(NlogN) con Binary Lifting para LCA)
+Sin Segment Tree ni Splay Tree; más lenta asintóticamente
+Batching (Sqrt sobre consultas) + Binary Lifting
+Offline (por lotes de tamaño B)
+O(QNlogN​+NlogN) total
+—
+O(NlogN)
+Muy simple de escribir; puede quedar ajustada si Q es grande
+Centroid Decomposition + Segment Tree de multiset
+Online
+O(log3N)
+O(logN)
+O(Nlog2N)
+Costosa en memoria y constante; no recomendada para QTREE
+
+1. Link-Cut Tree (LCT)
+Es la evolución dinámica de HLD (propuesta por Sleator y Tarjan en 1982–1983): mantiene caminos preferidos mediante Splay Trees ordenados por profundidad y soporta actualizaciones y consultas de agregados (como máximo) en caminos en tiempo O(logN) amortizado.
+Cómo evitar complicaciones con aristas: Como QTREE nunca cambia la estructura del árbol, puedes dejar la raíz fija en el nodo 1 sin usar make_root/evert y bajar el peso de cada arista al nodo hijo exactamente igual que en tu HLD.
+Truco para QUERY a b: Ejecutas access(a) y luego access(b). Al llegar al paso final de access(b) sobre x = lca(a, b), el subárbol derecho de x (los nodos estrictamente más profundos en el camino preferido previo hacia a) contiene el tramo (lca, a], y la rama recién unida y contiene (lca, b]. El máximo entre los agregados de ambos subárboles excluye lca automáticamente. Si prefieres usar make_root/evert, la alternativa clásica es convertir cada arista en un nodo auxiliar adicional para no depender de qué extremo es el padre.
+Ventaja / Desventaja: Supera asintóticamente a HLD + Segment Tree (sobre todo en árboles muy grandes), pero en práctica para N≤10000 tiene un factor constante mayor y es más propensa a errores de implementación.
+2. Sqrt Decomposition sobre el árbol (bloques de tamaño B=N​)
+En lugar de aplanar el árbol en cadenas, se particionan los nodos en bloques conectados de tamaño entre B y 2B−1 usando una pila en postorden durante un único DFS (si al volver de un hijo hay al menos B nodos acumulados sin agrupar, se extraen en un bloque cuya raíz o frontera rt es el nodo actual).
+Cuidado con el caso de estrella: Agrupar simplemente por profundidad módulo B falla si el centro de una estrella recibe un CHANGE en su arista al padre (obligaría a actualizar a todos sus hijos, degenerando a O(N)). La partición por tamaño de subárbol en postorden evita esto: cada bloque tiene menos de 2B nodos y los bloques hijos se detienen en rt, sin cruzar la arista superior de rt.
+Operaciones:
+Se guarda up_max[x], el máximo peso desde x hasta la raíz rt de su bloque.
+CHANGE i ti: Se actualiza el peso de la arista en su nodo hijo v y se recalcula up_max mediante un DFS restringido solo a nodos del mismo bloque dentro del subárbol de v (O(B)=O(N​)).
+QUERY a b: Se obtiene primero l = lca(a, b) (precalculado con Binary Lifting en O(logN) o Euler Tour + Sparse Table en O(1)). Luego, desde x = a (y lo mismo desde b), mientras dep[x] sea mayor que dep[l] y dep[rt(x)] sea mayor o igual que dep[l], se acumula up_max[x] y se salta a rt(x) (como cada bloque contiene al menos B nodos, se realizan como máximo O(N/B) saltos). Al salir del ciclo, l ya pertenece al mismo bloque que x y se sube arista por arista hasta l (menos de 2B pasos).
+3. Batching (Sqrt Decomposition sobre consultas) + Binary Lifting
+Consiste en procesar las instrucciones en lotes (por bloques de B operaciones, leyendo hasta DONE en bloques de tamaño B):
+Al inicio del lote, identifica el conjunto Emod​ de las aristas (a lo sumo B) que aparecen en algún CHANGE del lote.
+Construye una tabla estática de Binary Lifting de máximos en O(NlogN) tratando todas las aristas de Emod​ con valor neutro (0 o −∞). Esto es clave: así las reducciones de peso dentro del lote no dejan valores viejos contaminando la tabla estática.
+Por cada CHANGE, actualiza el peso actual de esa arista en O(1).
+Por cada QUERY a b, obtén el máximo de las aristas no modificadas con la tabla estática en O(logN), y luego revisa cada arista en Emod​: su extremo hijo v está en el camino de a a b si y solo si dep[v] es estrictamente mayor que dep[lca(a, b)] y v es ancestro de a o de b (comprobado en O(1) con tiempos tin/tout).
+Eligiendo B=NlogN​, la complejidad total es O(QNlogN​+NlogN) con O(NlogN) de memoria. Es fácil de programar, pero bajo el límite de tiempo de 1 segundo de SPOJ con t≤20 casos puede quedar justa si Q es grande.
+4. Centroid Decomposition + Segment Tree de multiset
+El árbol de centroides tiene altura O(logN), y cualquier camino (a, b) en el árbol original se divide exactamente en a -> c y c -> b, donde c es el ancestro común más bajo de a y b en el árbol de centroides.
+Para cada centroide c, se enraíza su componente en c con tiempos DFS [tin_c, tout_c]. Cada arista dentro de esa componente cubre el rango [tin_c[hijo], tout_c[hijo]].
+Como las aristas pueden disminuir de peso, no basta guardar un único máximo por nodo: se requiere un Segment Tree por centroide donde cada nodo almacene un multiset (o un heap con borrado perezoso) de los pesos de las aristas cuyos intervalos cubren canónicamente ese nodo del Segment Tree.
+Complejidad: QUERY es muy rápida —O(logN), subiendo al centroide LCA y recorriendo de la raíz a las hojas tin_c[a] y tin_c[b]— pero CHANGE sube a O(log3N) (hay que borrar exactamente una ocurrencia con erase(find(viejo)) e insertar el nuevo valor en O(logN) nodos del Segment Tree por cada uno de los O(logN) centroides ancestros), con memoria O(Nlog2N) y un alto costo constante asociado a std::multiset.
+Técnicas comunes que no sirven directamente (y por qué)
+Euler Tour clásico (tin/tout) + Segment Tree / Fenwick Tree: Funciona muy bien para operaciones invertibles como suma o XOR (porque al entrar se suma +w y al salir −w, cancelando las ramas fuera del camino). Para max no funciona porque el máximo no tiene inversa y no puedes cancelar las ramas laterales entre tin[a] y tin[b].
+Fenwick Tree (BIT) dentro de HLD: Un BIT sirve para máximos en prefijos [1, r], pero no directamente para máximos en un subrango arbitrario [pos[head], pos[v]] dentro de una cadena pesada.
+Binary Lifting por sí solo: Responde consultas estáticas en O(logN), pero no admite cambios dinámicos sin reconstruir la tabla (por eso arriba debe combinarse con lotes de tamaño B).
+Como mejora directa sin cambiar de paradigma, en tu propia solución puedes sustituir el Segment Tree recursivo por uno iterativo: mantiene exactamente las mismas complejidades (O(logN) en CHANGE y O(log2N) en QUERY), elimina el costo de la recursión y reduce la memoria del árbol de 4 * n a 2 * n, algo muy útil con el límite de 1 s en SPOJ.
+Sources
+What is Link-Cut Tree? - GeeksforGeeks
+Centroid Decomposition of a Tree - Threads @ IIIT Hyderabad - Quora
+
+User prompt: Me interesa que me expliques con más detalle el sqrt decomposition sobre el árbol
+Response: La idea de Sqrt Decomposition sobre el árbol es dividir los N nodos en bloques conectados de tamaño aproximadamente B=⌊N​⌋, igual que haces en un arreglo lineal, pero respetando la topología del árbol para que cualquier actualización o consulta solo toque O(N​) nodos como máximo. Al igual que en tu HLD, el árbol se enraíza en 1 y el peso de cada arista se baja a su nodo hijo (cost[i]).
+1. Por qué no sirve agrupar simplemente por profundidad
+Un primer instinto suele ser cortar el árbol cada B niveles (dep[u] / B). El problema aparece en un árbol estrella: imagina un nodo u con N−2 hijos hoja, justo en un nivel múltiplo de B, y un padre p encima de él. Si CHANGE modifica el peso de la arista (p, u), tendrías que recalcular el máximo hacia arriba para los N−2 hijos de u (degenerando a O(N) por operación).
+Para evitar esto, los bloques se construyen en postorden usando una pila, controlando su tamaño por cantidad de nodos y no por altura. Así ningún bloque supera los 2B−1 nodos, aunque el árbol sea una estrella o una línea.
+2. Cómo se construyen los bloques en postorden
+Durante un único DFS desde la raíz 1, mantenemos una pila global st con los nodos ya visitados que aún no pertenecen a ningún bloque. Al entrar a un nodo u, guardamos start_sz = st.size() (el tamaño actual de la pila). Luego, al regresar de cada hijo nxt:
+Si (int)st.size() - start_sz es mayor o igual que B, creamos un nuevo bloque b, fijamos su capital o nodo frontera en cap[b] = u (que queda estrictamente por encima del bloque) y sacamos nodos de la pila hasta volver a start_sz, asignándoles blk[nodo] = b.
+Al terminar de procesar todos los hijos de u, apilamos u en st.
+Al finalizar dfs_build(1, 0), los nodos que sobren en la pila (siempre incluye a la raíz 1) forman un último bloque raíz con cap[blk_cnt] = 1.
+Garantías matemáticas de esta partición:
+Tamaño acotado de cada bloque: Antes del hijo que dispara el corte, había a lo sumo B−1 nodos acumulados sobre start_sz. Ese hijo tampoco fue cortado antes de apilarse a sí mismo, así que aporta como máximo B nodos (B−1 descendientes más él mismo). Por lo tanto, todo bloque no raíz cumple:
+B≤∣b∣≤2B−1
+El bloque raíz final siempre contiene entre 1 y B nodos.
+Pocos bloques en total: Como cada bloque no raíz consume al menos B nodos distintos (sin contar la raíz 1), en todo el árbol existen como máximo ⌊(N−1)/B⌋+1=O(N​) bloques.
+Propiedad clave (cierre hacia arriba): Para cualquier nodo x en un bloque b, todos los nodos del camino desde x hasta cap[b] (sin incluir cap[b]) pertenecen al mismo bloque b. La razón es simple: cualquier ancestro z entre x y cap[b] se apiló después que x dentro del mismo subárbol; si algún corte lo saca antes de llegar a cap[b], ese corte vacía la pila hasta un start_sz anterior a x, así que extrae a z y x juntos en el mismo bloque. (En el bloque raíz, 1 también pertenece al bloque).
+3. Qué se guarda y cómo operan QUERY y CHANGE
+
+Arreglo
+Qué almacena
+blk[u]
+Identificador del bloque al que pertenece el nodo u
+cap[b]
+Nodo frontera superior (capital) del bloque b
+cost[u]
+Peso de la arista (pa[u], u) (en la raíz 1 vale 0)
+up_max[u]
+Máximo peso de las aristas en el camino desde u hasta cap[blk[u]], excluyendo cost[cap[blk[u]]]
+same_ch[u]
+Hijos directos nxt de u que cumplen blk[nxt] == blk[u]
+up[j][u]
+Ancestro a distancia 2j de u (Binary Lifting para calcular lca(a, b) en O(logN))
+
+La recurrencia de up_max[u] (para u=1) es directa:
+Si pa[u] == cap[blk[u]], entonces up_max[u] = cost[u] (el camino termina justo en la frontera, así que no incluye cost[pa[u]]).
+En caso contrario, por la propiedad de cierre hacia arriba, pa[u] también está en blk[u], así que up_max[u] = max(cost[u], up_max[pa[u]]).
+Cómo responde QUERY a b en O(N​)
+Calcula l = lca(a, b) con Binary Lifting en O(logN).
+Desde x = a (y repites igual desde x = b), sube en dos fases:
+Fase de saltos por bloque: Mientras dep[x] sea mayor que dep[l] y dep[cap[blk[x]]] sea mayor o igual que dep[l], acumula res = max(res, up_max[x]) y salta de golpe a x = cap[blk[x]]. La condición sobre dep[cap] asegura no pasarte del LCA (lo que incluiría aristas ajenas al camino). Como cada salto abandona un bloque estrictamente hacia arriba y los bloques son disjuntos, cada rama hace como máximo blk_cnt saltos (O(N​)).
+Fase paso a paso: Si el ciclo termina con dep[x] aún mayor que dep[l], significa que l está estrictamente entre x y cap[blk[x]]. Por cierre hacia arriba, todo el tramo desde x hasta l vive dentro del mismo bloque blk[x]. Subes arista por arista (res = max(res, cost[x]); x = pa[x];) hasta llegar a l. Como ∣blk[x]∣≤2B−1, das a lo sumo 2B−2 pasos (O(N​)).
+Cómo responde CHANGE i ti en O(N​) — y un detalle crítico
+Orientas v[i].second como el nodo hijo u (igual que en tu HLD) y actualizas cost[u] = ti. Solo u y sus descendientes dentro de blk[u] tienen up_max pasando por (pa[u], u); los bloques hijos que tienen cap = u se detienen en u, así que no dependen de cost[u].
+Cuidado con iterar sobre g[u]: Si u es el centro de una estrella con 5000 hijos en otros bloques y actualizas la arista (pa[u], u), recorrer g[u] filtrando por if (blk[nxt] == blk[u]) tardaría O(N) aunque ninguno sea del mismo bloque. Por eso se precalcula same_ch[u] solo con hijos dentro del mismo bloque: así recalc(u) visita únicamente nodos y aristas de blk[u], garantizando un peor caso estricto de O(B)=O(N​).
+4. Ejemplo trazado (N=10, B=3)
+Considera el árbol con aristas 1-2 (5), 1-3 (2), 2-4 (9), 2-5 (4), 4-6 (3), 5-7 (7), 3-8 (6), 3-9 (8) y 3-10 (1), visitando hijos en orden creciente. Al correr dfs_build(1, 0) con B=3 resultan tres bloques:
+
+Bloque
+Nodos
+cap
+up_max inicial por nodo
+same_ch relevante
+Bloque 1
+{4, 5, 6, 7}
+2
+4→9, 5→4, 6→9, 7→7
+4→[6], 5→[7]
+Bloque 2
+{8, 9, 10}
+3
+8→6, 9→8, 10→1
+(ninguno)
+Bloque 3 (raíz)
+{1, 2, 3}
+1
+1→0, 2→5, 3→2
+1→[2, 3]
+
+QUERY 6 9 (l = 1, dep[1] = 0):
+Rama 6: cap[1] = 2 (dep 1 ≥ 0) → toma up_max[6] = 9, salta a 2. Luego cap[3] = 1 (dep 0 ≥ 0) → toma up_max[2] = 5, salta a 1.
+Rama 9: cap[2] = 3 (dep 1 ≥ 0) → toma up_max[9] = 8, salta a 3. Luego cap[3] = 1 (dep 0 ≥ 0) → toma up_max[3] = 2, salta a 1.
+Resultado: max(9,5,8,2)=9.
+QUERY 6 4 (l = 4, dep[4] = 2):
+Rama 6: cap[1] = 2, pero dep[2] = 1 es menor que dep[4] = 2. No salta (incluiría la arista 2-4 de peso 9, fuera del camino). Baja a la fase paso a paso: toma cost[6] = 3, sube a 4 y termina. Resultado: 3.
+CHANGE (2, 4) → 2: Actualiza cost[4] = 2 y llama recalc(4): cambia up_max[4] = 2, recorre same_ch[4] = [6] y actualiza up_max[6] = max(3, 2) = 3. Solo visita 2 nodos (4 y 6).
+CHANGE (1, 2) → 10: Actualiza cost[2] = 10 y llama recalc(2): cambia up_max[2] = 10. Como same_ch[2] está vacío (sus hijos 4 y 5 pertenecen al Bloque 1), solo visita 1 nodo.
+5. Implementación completa en C++ para QTREE
+Con N≤10000, LOG = 14 cubre cualquier salto de Binary Lifting (214=16384). La complejidad total es O(NlogN) de preprocesamiento, O(N​) por CHANGE y O(N​+logN) por QUERY, con memoria O(NlogN).
+#include <iostream>
+#include <vector>
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+using namespace std;
+
+typedef pair<int, int> edge;
+
+const int LOG = 14; // 2^14 = 16384 > 10000
+
+int n, B, blk_cnt;
+vector<edge> v;
+vector<vector<edge>> g;
+vector<vector<int>> same_ch;
+vector<int> pa, dep, cost;
+vector<int> blk, cap, up_max, st;
+vector<vector<int>> up;
+
+// Construye Binary Lifting, baja costos al hijo y particiona en bloques en postorden
+void dfs_build(int u, int p) {
+    pa[u] = p;
+    up[0][u] = (u == 1 ? 1 : p);
+    for (int j = 1; j < LOG; j++) {
+        up[j][u] = up[j - 1][up[j - 1][u]];
+    }
+
+    int start_sz = (int)st.size();
+    for (const edge& e : g[u]) {
+        int nxt = e.first;
+        if (nxt == p) continue;
+        dep[nxt] = dep[u] + 1;
+        cost[nxt] = e.second;
+        dfs_build(nxt, u);
+
+        if ((int)st.size() - start_sz >= B) {
+            ++blk_cnt;
+            cap[blk_cnt] = u;
+            while ((int)st.size() > start_sz) {
+                blk[st.back()] = blk_cnt;
+                st.pop_back();
+            }
+        }
+    }
+    st.push_back(u);
+}
+
+// Calcula up_max inicial en todo el árbol en O(N)
+void build_upmax(int u) {
+    if (u != 1) {
+        if (pa[u] == cap[blk[u]]) up_max[u] = cost[u];
+        else up_max[u] = max(cost[u], up_max[pa[u]]);
+    }
+    for (const edge& e : g[u]) {
+        int nxt = e.first;
+        if (nxt == pa[u]) continue;
+        build_upmax(nxt);
+    }
+}
+
+// Recalcula up_max únicamente en el subárbol de u dentro del mismo bloque: O(B)
+void recalc(int u) {
+    if (pa[u] == cap[blk[u]]) up_max[u] = cost[u];
+    else up_max[u] = max(cost[u], up_max[pa[u]]);
+    for (int nxt : same_ch[u]) {
+        recalc(nxt);
+    }
+}
+
+int lca(int a, int b) {
+    if (dep[a] < dep[b]) swap(a, b);
+    int diff = dep[a] - dep[b];
+    for (int j = 0; j < LOG; j++) {
+        if (diff & (1 << j)) a = up[j][a];
+    }
+    if (a == b) return a;
+    for (int j = LOG - 1; j >= 0; j--) {
+        if (up[j][a] != up[j][b]) {
+            a = up[j][a];
+            b = up[j][b];
+        }
+    }
+    return up[0][a];
+}
+
+int climb_max(int x, int l) {
+    int res = 0;
+    // Saltos completos por bloque mientras cap no supere hacia arriba al LCA
+    while (dep[x] > dep[l] && dep[cap[blk[x]]] >= dep[l]) {
+        res = max(res, up_max[x]);
+        x = cap[blk[x]];
+    }
+    // Caminata final arista por arista dentro del mismo bloque
+    while (x != l) {
+        res = max(res, cost[x]);
+        x = pa[x];
+    }
+    return res;
+}
+
+int answer(int a, int b) {
+    int l = lca(a, b);
+    return max(climb_max(a, l), climb_max(b, l));
+}
+
+void init() {
+    B = max(1, (int)sqrt(n));
+    blk_cnt = 0;
+    st.clear();
+    dfs_build(1, 0);
+
+    // Bloque final con los nodos restantes (incluye la raíz 1)
+    if (!st.empty()) {
+        ++blk_cnt;
+        cap[blk_cnt] = 1;
+        while (!st.empty()) {
+            blk[st.back()] = blk_cnt;
+            st.pop_back();
+        }
+    }
+
+    // Arma la lista de hijos internos de cada bloque para CHANGE
+    for (int i = 2; i <= n; i++) {
+        if (blk[i] == blk[pa[i]]) {
+            same_ch[pa[i]].push_back(i);
+        }
+    }
+    build_upmax(1);
+}
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    int test;
+    if (cin >> test) {
+        while (test--) {
+            cin >> n;
+
+            v.assign(1, edge(-1, -1));
+            v.reserve(n);
+            g.assign(n + 1, vector<edge>());
+            same_ch.assign(n + 1, vector<int>());
+            pa.assign(n + 1, 0);
+            dep.assign(n + 1, 0);
+            cost.assign(n + 1, 0);
+            blk.assign(n + 1, 0);
+            cap.assign(n + 1, 0);
+            up_max.assign(n + 1, 0);
+            up.assign(LOG, vector<int>(n + 1, 1));
+
+            for (int i = 1; i < n; i++) {
+                int p, q, r;
+                cin >> p >> q >> r;
+                g[p].push_back(edge(q, r));
+                g[q].push_back(edge(p, r));
+                v.push_back(edge(p, q));
+            }
+
+            init();
+
+            for (int i = 1; i < n; i++) {
+                if (pa[v[i].first] == v[i].second) {
+                    swap(v[i].first, v[i].second);
+                }
+            }
+
+            string s;
+            while (cin >> s && s[0] != 'D') {
+                int x, y;
+                cin >> x >> y;
+                if (s[0] == 'Q') {
+                    cout << answer(x, y) << '\n';
+                } else {
+                    int child = v[x].second;
+                    cost[child] = y;
+                    recalc(child);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+
+Un ajuste práctico habitual si quieres exprimir el tiempo bajo el límite de SPOJ es ajustar B ligeramente según la proporción de QUERY y CHANGE (ya que QUERY sube por dos ramas mientras CHANGE solo recorre un subárbol interno del bloque), o precalcular el LCA con Euler Tour + Sparse Table para hacerlo en O(1) en vez de O(logN).

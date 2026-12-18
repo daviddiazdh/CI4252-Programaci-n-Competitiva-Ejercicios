@@ -1,0 +1,12 @@
+Entendí que HLD no es la única forma de resolver QTREE y que la sqrt decomposition 
+sobre árboles es más sencilla de lo que suena. La clave está en no dividir el árbol 
+por niveles, porque un nodo con muchos hijos rompe la complejidad, sino armar bloques 
+de abajo hacia arriba para mantenerlos con un tamaño controlado. 
+Con eso, para una consulta vas saltando bloques completos usando los máximos ya guardados 
+(cuidando de no pasarte del ancestro común) y solo recorres arista por arista el último 
+tramo; y si cambia un peso, únicamente recalculas los nodos que cuelgan de ahí dentro 
+del mismo bloque, sin tocar el resto del árbol.
+Sorpresivamente, es primera vez que veo a Gemini dando una explicación tan precisa,
+porque (aunque no se ve directamente en el txt) me adjuntó un ejemplo gráfico codeado
+por debajo funcional que hace la corrida en frío de esa solución que me dio. Me pareció
+una locura, nunca lo había visto.
